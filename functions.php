@@ -4,7 +4,7 @@
  * Updates: SEO Taxonomy Slug changed to 'chess-in'
  */
 if (!defined('ABSPATH')) exit;
-define('CD_VERSION', '2.1.23');
+define('CD_VERSION', '2.1.25');
 define('CD_DIR', get_template_directory());
 define('CD_URI', get_template_directory_uri());
 
@@ -39,6 +39,66 @@ function cd_enqueue_assets() {
     ));
 }
 add_action('wp_enqueue_scripts', 'cd_enqueue_assets');
+
+function cd_hide_mobile_share_rails() {
+    ?>
+    <style id="cd-mobile-share-rail-fix">
+    @media (max-width: 768px) {
+        body #heateor_sss_vertical_sharing,
+        body .heateor_sss_vertical_sharing,
+        body .heateor_sss_floating_sharing,
+        body .heateor_sss_sharing_container.heateor_sss_vertical_sharing,
+        body div[class*="heateor_sss_vertical"],
+        body div[class*="heateor_sss_floating"],
+        body div[class*="heateorSssSharing"],
+        body .a2a_floating_style,
+        body .addtoany_share_save_container.a2a_floating_style,
+        body .synved-social-container-position-left,
+        body .sfsi_Sicons,
+        body .sfsi_widget {
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
+            width: 0 !important;
+            height: 0 !important;
+            max-width: 0 !important;
+            overflow: hidden !important;
+            pointer-events: none !important;
+        }
+    }
+    </style>
+    <script>
+    (function(){
+        if (!window.matchMedia || !window.matchMedia('(max-width: 768px)').matches) return;
+        var selectors = [
+            '#heateor_sss_vertical_sharing',
+            '.heateor_sss_vertical_sharing',
+            '.heateor_sss_floating_sharing',
+            '[class*="heateor_sss_vertical"]',
+            '[class*="heateor_sss_floating"]',
+            '[class*="heateorSssSharing"]',
+            '.a2a_floating_style',
+            '.synved-social-container-position-left',
+            '.sfsi_Sicons',
+            '.sfsi_widget'
+        ];
+        function hideRails() {
+            selectors.forEach(function(selector) {
+                document.querySelectorAll(selector).forEach(function(node) {
+                    node.style.setProperty('display', 'none', 'important');
+                    node.style.setProperty('visibility', 'hidden', 'important');
+                    node.style.setProperty('pointer-events', 'none', 'important');
+                });
+            });
+        }
+        hideRails();
+        window.addEventListener('load', hideRails);
+        setTimeout(hideRails, 500);
+    })();
+    </script>
+    <?php
+}
+add_action('wp_footer', 'cd_hide_mobile_share_rails', PHP_INT_MAX);
 
 /* ── WIDGET AREAS ── */
 function cd_register_sidebars() {
@@ -192,6 +252,60 @@ function cd_record_location_taxonomy_create_attempt( $response, $handler, $reque
     return $response;
 }
 add_filter( 'rest_request_after_callbacks', 'cd_record_location_taxonomy_create_attempt', 100, 3 );
+
+function cd_is_location_taxonomy_key( $taxonomy ) {
+    return in_array( sanitize_key( (string) $taxonomy ), array( 'chess_country', 'chess_state' ), true );
+}
+
+function cd_rescue_location_taxonomy_admin_term_name() {
+    if ( empty( $_POST ) ) return;
+
+    $taxonomy = isset( $_POST['taxonomy'] ) ? sanitize_key( wp_unslash( $_POST['taxonomy'] ) ) : '';
+    if ( ! cd_is_location_taxonomy_key( $taxonomy ) ) return;
+
+    $action = isset( $_POST['action'] ) ? sanitize_key( wp_unslash( $_POST['action'] ) ) : '';
+    if ( 'add-tag' !== $action ) return;
+
+    $current_name = isset( $_POST['tag-name'] ) ? trim( (string) wp_unslash( $_POST['tag-name'] ) ) : '';
+    if ( '' !== $current_name ) return;
+
+    foreach ( array( 'name', 'term-name', 'tag_name' ) as $field ) {
+        if ( empty( $_POST[ $field ] ) ) continue;
+
+        $candidate = sanitize_text_field( wp_unslash( $_POST[ $field ] ) );
+        if ( '' === trim( $candidate ) ) continue;
+
+        $_POST['tag-name'] = $candidate;
+        $_REQUEST['tag-name'] = $candidate;
+        return;
+    }
+}
+add_action( 'load-edit-tags.php', 'cd_rescue_location_taxonomy_admin_term_name', 0 );
+
+function cd_location_taxonomy_admin_submit_guard() {
+    $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+    if ( ! $screen || 'edit-tags' !== $screen->base || ! cd_is_location_taxonomy_key( $screen->taxonomy ) ) return;
+    ?>
+    <script>
+    (function(){
+        var form = document.getElementById("addtag");
+        if (!form) return;
+
+        form.addEventListener("submit", function(){
+            var tagName = form.querySelector('[name="tag-name"]');
+            if (!tagName) return;
+            if (tagName.value && tagName.value.trim()) return;
+
+            var visibleName = form.querySelector("#tag-name, #name, [name='name'], [name='term-name'], [name='tag_name']");
+            if (visibleName && visibleName.value && visibleName.value.trim()) {
+                tagName.value = visibleName.value.trim();
+            }
+        });
+    })();
+    </script>
+    <?php
+}
+add_action( 'admin_footer-edit-tags.php', 'cd_location_taxonomy_admin_submit_guard' );
 
 /*
  * Keep authenticated editor writes valid JSON. Some hosts print PHP notices or

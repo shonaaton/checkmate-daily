@@ -3256,3 +3256,58 @@ html.cd-theme-dark #cd-footer img {
     filter: none !important;
     background: #ffffff !important;
 }
+
+/* =====================================================
+   MOBILE ARTICLE WIDTH GUARD
+===================================================== */
+@media (max-width: 768px) {
+    html,
+    body {
+        max-width: 100%;
+        overflow-x: hidden;
+        overflow-x: clip;
+    }
+
+    #cd-main,
+    #cd-main .container,
+    #cd-main .cd-content-wrap,
+    #cd-main .cd-main-col,
+    #cd-main .cd-single {
+        max-width: 100% !important;
+        min-width: 0 !important;
+        overflow-x: hidden !important;
+        box-sizing: border-box !important;
+    }
+
+    #cd-main .container {
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+    }
+
+    #cd-main .cd-content-wrap {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    #cd-main .cd-single-header,
+    #cd-main .cd-single-content,
+    #cd-main .cd-single-tags {
+        padding-left: 16px !important;
+        padding-right: 16px !important;
+    }
+
+    #cd-main .cd-single-content,
+    #cd-main .cd-single-content * {
+        max-width: 100% !important;
+        overflow-wrap: break-word !important;
+        word-break: normal !important;
+        box-sizing: border-box !important;
+    }
+
+    #cd-main .cd-single-content table,
+    #cd-main .cd-single-content pre {
+        display: block !important;
+        overflow-x: auto !important;
+        white-space: pre-wrap !important;
+    }
+}
