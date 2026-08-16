@@ -282,6 +282,27 @@ function cd_rescue_location_taxonomy_admin_term_name() {
 }
 add_action( 'load-edit-tags.php', 'cd_rescue_location_taxonomy_admin_term_name', 0 );
 
+function cd_get_location_taxonomy_posted_term_name() {
+    foreach ( array( 'tag-name', 'name', 'term-name', 'tag_name' ) as $field ) {
+        if ( empty( $_POST[ $field ] ) ) continue;
+
+        $candidate = sanitize_text_field( wp_unslash( $_POST[ $field ] ) );
+        if ( '' !== trim( $candidate ) ) return $candidate;
+    }
+
+    return '';
+}
+
+function cd_rescue_location_taxonomy_pre_insert_term( $term, $taxonomy ) {
+    if ( ! cd_is_location_taxonomy_key( $taxonomy ) || '' !== trim( (string) $term ) ) {
+        return $term;
+    }
+
+    $posted_name = cd_get_location_taxonomy_posted_term_name();
+    return '' === $posted_name ? $term : $posted_name;
+}
+add_filter( 'pre_insert_term', 'cd_rescue_location_taxonomy_pre_insert_term', 0, 2 );
+
 function cd_location_taxonomy_admin_submit_guard() {
     $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
     if ( ! $screen || 'edit-tags' !== $screen->base || ! cd_is_location_taxonomy_key( $screen->taxonomy ) ) return;
@@ -296,9 +317,13 @@ function cd_location_taxonomy_admin_submit_guard() {
             if (!tagName) return;
             if (tagName.value && tagName.value.trim()) return;
 
-            var visibleName = form.querySelector("#tag-name, #name, [name='name'], [name='term-name'], [name='tag_name']");
-            if (visibleName && visibleName.value && visibleName.value.trim()) {
-                tagName.value = visibleName.value.trim();
+            var visibleNames = form.querySelectorAll("#name, [name='name'], [name='term-name'], [name='tag_name'], #tag-name");
+            for (var i = 0; i < visibleNames.length; i++) {
+                if (visibleNames[i] === tagName) continue;
+                if (visibleNames[i].value && visibleNames[i].value.trim()) {
+                    tagName.value = visibleNames[i].value.trim();
+                    return;
+                }
             }
         });
     })();
