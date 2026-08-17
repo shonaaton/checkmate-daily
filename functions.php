@@ -306,25 +306,70 @@ add_filter( 'pre_insert_term', 'cd_rescue_location_taxonomy_pre_insert_term', 0,
 function cd_location_taxonomy_admin_submit_guard() {
     $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
     if ( ! $screen || 'edit-tags' !== $screen->base || ! cd_is_location_taxonomy_key( $screen->taxonomy ) ) return;
+
+    $nonce    = wp_create_nonce( 'cd_location_term_guard' );
+    $taxonomy = $screen->taxonomy;
     ?>
     <script>
     (function(){
         var form = document.getElementById("addtag");
         if (!form) return;
 
-        form.addEventListener("submit", function(){
-            var tagName = form.querySelector('[name="tag-name"]');
-            if (!tagName) return;
-            if (tagName.value && tagName.value.trim()) return;
-
-            var visibleNames = form.querySelectorAll("#name, [name='name'], [name='term-name'], [name='tag_name'], #tag-name");
+        function getName() {
+            var visibleNames = form.querySelectorAll("#tag-name, #name, [name='tag-name'], [name='name'], [name='term-name'], [name='tag_name']");
             for (var i = 0; i < visibleNames.length; i++) {
-                if (visibleNames[i] === tagName) continue;
                 if (visibleNames[i].value && visibleNames[i].value.trim()) {
-                    tagName.value = visibleNames[i].value.trim();
-                    return;
+                    return visibleNames[i].value.trim();
                 }
             }
+            return "";
+        }
+
+        function showError(message) {
+            var notice = document.createElement("div");
+            notice.className = "notice notice-error";
+            notice.innerHTML = "<p>" + String(message || "The country could not be saved.").replace(/[&<>\"]/g, function(character) {
+                return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[character];
+            }) + "</p>";
+            var heading = document.querySelector(".wrap h1");
+            if (heading && heading.parentNode) heading.parentNode.insertBefore(notice, heading.nextSibling);
+        }
+
+        form.addEventListener("submit", function(event){
+            var name = getName();
+            var tagName = form.querySelector('[name="tag-name"]');
+            if (tagName && name) tagName.value = name;
+            if (!name || !window.fetch || !window.URLSearchParams) return;
+
+            event.preventDefault();
+
+            var submitButton = form.querySelector('[type="submit"]');
+            if (submitButton) submitButton.disabled = true;
+
+            var parent = form.querySelector('[name="parent"]');
+            var body = new window.URLSearchParams();
+            body.set("action", "cd_create_location_term");
+            body.set("nonce", <?php echo wp_json_encode( $nonce ); ?>);
+            body.set("taxonomy", <?php echo wp_json_encode( $taxonomy ); ?>);
+            body.set("name", name);
+            body.set("parent", parent && parent.value ? parent.value : "0");
+
+            window.fetch(window.ajaxurl || "admin-ajax.php", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+                body: body.toString()
+            }).then(function(response){
+                return response.json();
+            }).then(function(payload){
+                if (!payload || !payload.success) {
+                    throw new Error((payload && payload.data && payload.data.message) || "The country could not be saved.");
+                }
+                window.location.href = window.location.href.replace(/[?&](message|error|deleted|ids)=[^&]*/g, "");
+            }).catch(function(error){
+                if (submitButton) submitButton.disabled = false;
+                showError(error && error.message ? error.message : "The country could not be saved.");
+            });
         });
     })();
     </script>
@@ -429,7 +474,8 @@ function cd_ajax_create_location_term() {
             ), 400 );
         }
 
-        $term_id = (int) $created->get_error_data();
+        $error_data = $created->get_error_data();
+        $term_id    = is_array( $error_data ) && isset( $error_data['term_id'] ) ? (int) $error_data['term_id'] : (int) $error_data;
     } else {
         $term_id = (int) $created['term_id'];
     }
