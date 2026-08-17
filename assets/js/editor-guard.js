@@ -121,6 +121,128 @@
 })(window.wp, window.cdFeaturedImageGuard);
 
 (function (wp, config) {
+  if (!wp || !wp.data || !window.fetch || !config || !config.seoNonce) {
+    return;
+  }
+
+  var keys = [
+    "_yoast_wpseo_focuskw",
+    "_yoast_wpseo_title",
+    "_yoast_wpseo_metadesc",
+  ];
+  var wasSaving = false;
+  var lastSent = null;
+  var timer = null;
+  var retryTimer = null;
+
+  function getEditor() {
+    return wp.data.select("core/editor");
+  }
+
+  function getPostId() {
+    var editor = getEditor();
+    return editor && editor.getCurrentPostId
+      ? parseInt(editor.getCurrentPostId(), 10) || 0
+      : 0;
+  }
+
+  function getValues() {
+    var editor = getEditor();
+    if (!editor || !editor.getEditedPostAttribute) return null;
+
+    var meta = editor.getEditedPostAttribute("meta");
+    if (!meta || typeof meta !== "object") return null;
+
+    var hasYoastValues = keys.some(function (key) {
+      return Object.prototype.hasOwnProperty.call(meta, key);
+    });
+    if (!hasYoastValues) return null;
+
+    var values = {};
+    keys.forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(meta, key)) {
+        values[key] = meta[key] == null ? "" : String(meta[key]);
+      }
+    });
+    return values;
+  }
+
+  function serialize(values) {
+    return values ? JSON.stringify(values) : null;
+  }
+
+  function persistValues(postId, values, source, attempt) {
+    var body = new window.URLSearchParams();
+    body.set("action", "cd_save_yoast_editor_values");
+    body.set("nonce", config.seoNonce);
+    body.set("post_id", String(postId));
+    body.set("values", JSON.stringify(values));
+    body.set("source", source);
+
+    window
+      .fetch(config.ajaxurl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        },
+        body: body.toString(),
+      })
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error("SEO fields save returned HTTP " + response.status);
+        }
+        return response.json();
+      })
+      .then(function (payload) {
+        if (!payload || !payload.success) {
+          throw new Error("SEO fields save was not confirmed");
+        }
+      })
+      .catch(function () {
+        if (attempt >= 2) return;
+        window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(function () {
+          persistValues(postId, values, source + "_retry", attempt + 1);
+        }, 700 * (attempt + 1));
+      });
+  }
+
+  function sendValues(source) {
+    var postId = getPostId();
+    var values = getValues();
+    var serialized = serialize(values);
+    if (!postId || !values || serialized === null) return;
+    if (serialized === lastSent && source !== "after_save") return;
+
+    lastSent = serialized;
+    window.clearTimeout(retryTimer);
+    persistValues(postId, values, source, 0);
+  }
+
+  function scheduleSend(source) {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(function () {
+      sendValues(source);
+    }, 350);
+  }
+
+  wp.data.subscribe(function () {
+    var editor = getEditor();
+    var isSaving = !!(
+      editor &&
+      editor.isSavingPost &&
+      editor.isSavingPost()
+    );
+    var justFinishedSaving = wasSaving && !isSaving;
+
+    if (!wasSaving && isSaving) scheduleSend("before_save");
+    if (justFinishedSaving) scheduleSend("after_save");
+    wasSaving = isSaving;
+  });
+})(window.wp, window.cdFeaturedImageGuard);
+
+(function (wp, config) {
   if (!wp || !wp.apiFetch || !wp.apiFetch.use || !config || !config.restFallback) {
     return;
   }
