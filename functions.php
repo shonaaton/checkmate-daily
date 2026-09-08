@@ -183,11 +183,10 @@ function cd_normalize_location_term_rest_data( $data ) {
     if ( ! is_array( $data ) ) return $data;
 
     foreach ( array( 'name', 'slug', 'description', 'taxonomy', 'link' ) as $field ) {
-        if ( ! array_key_exists( $field, $data ) || null === $data[ $field ] || ! is_scalar( $data[ $field ] ) ) {
-            $data[ $field ] = '';
-        } else {
-            $data[ $field ] = (string) $data[ $field ];
-        }
+        /* Respect _fields: never add a key the request did not ask for. */
+        if ( ! array_key_exists( $field, $data ) ) continue;
+
+        $data[ $field ] = is_scalar( $data[ $field ] ) ? (string) $data[ $field ] : '';
     }
 
     return $data;
@@ -209,6 +208,12 @@ function cd_is_location_taxonomy_rest_request( $request ) {
     return 0 === strpos( $route, '/wp/v2/chess_country' ) || 0 === strpos( $route, '/wp/v2/chess_state' );
 }
 
+function cd_is_location_taxonomy_collection_route( $request ) {
+    if ( ! $request instanceof WP_REST_Request ) return false;
+
+    return (bool) preg_match( '#^/wp/v2/(?:chess_country|chess_state)/?$#', $request->get_route() );
+}
+
 /* Run after every plugin has modified the REST response Gutenberg receives. */
 function cd_finalize_location_taxonomy_rest_response( $response, $server, $request ) {
     if ( ! $response instanceof WP_REST_Response || ! cd_is_location_taxonomy_rest_request( $request ) ) {
@@ -218,15 +223,24 @@ function cd_finalize_location_taxonomy_rest_response( $response, $server, $reque
     if ( $response->get_status() >= 400 ) return $response;
 
     $data = $response->get_data();
-    if ( isset( $data[0] ) && is_array( $data[0] ) ) {
+
+    /*
+     * Decide list-vs-single from the route, not from the payload. isset( $data[0] )
+     * is false for an empty collection, and normalizing [] as a single term turns it
+     * into an object -- which makes the editor's term panel blow up on .map().
+     */
+    if ( cd_is_location_taxonomy_collection_route( $request ) ) {
+        if ( ! is_array( $data ) ) return $response;
+
         foreach ( $data as $index => $term_data ) {
             $data[ $index ] = cd_normalize_location_term_rest_data( $term_data );
         }
-    } else {
-        $data = cd_normalize_location_term_rest_data( $data );
+
+        $response->set_data( array_values( $data ) );
+        return $response;
     }
 
-    $response->set_data( $data );
+    $response->set_data( cd_normalize_location_term_rest_data( $data ) );
     return $response;
 }
 add_filter( 'rest_post_dispatch', 'cd_finalize_location_taxonomy_rest_response', PHP_INT_MAX, 3 );
