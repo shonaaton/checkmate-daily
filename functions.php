@@ -4,7 +4,7 @@
  * Updates: SEO Taxonomy Slug changed to 'chess-in'
  */
 if (!defined('ABSPATH')) exit;
-define('CD_VERSION', '2.1.25');
+define('CD_VERSION', '2.1.29');
 define('CD_DIR', get_template_directory());
 define('CD_URI', get_template_directory_uri());
 
@@ -835,14 +835,12 @@ function cd_store_yoast_editor_values( $post_id, $values, $source = 'unknown' ) 
     foreach ( $values as $meta_key => $raw_value ) {
         if ( ! in_array( $meta_key, $allowed, true ) || ! is_scalar( $raw_value ) ) continue;
 
-        $value = sanitize_textarea_field( wp_unslash( (string) $raw_value ) );
+        // REST and decoded AJAX JSON are already unslashed.
+        $value = class_exists( 'WPSEO_Utils' )
+            ? WPSEO_Utils::sanitize_text_field( trim( (string) $raw_value ) )
+            : sanitize_textarea_field( (string) $raw_value );
         $prepared[ $meta_key ] = $value;
-
-        if ( '' === $value ) {
-            unset( $registry[ $meta_key ] );
-            continue;
-        }
-
+        // Keep explicit clears so copied metadata cannot resurrect an old value.
         $registry[ $meta_key ] = $value;
     }
 
@@ -861,10 +859,16 @@ function cd_store_yoast_editor_values( $post_id, $values, $source = 'unknown' ) 
             delete_post_meta( $post_id, $meta_key );
             unset( $GLOBALS['cd_allow_yoast_editor_meta_delete'][ $post_id ][ $meta_key ] );
         } else {
-            update_post_meta( $post_id, $meta_key, $value );
+            update_post_meta( $post_id, $meta_key, wp_slash( $value ) );
         }
     }
     unset( $GLOBALS['cd_bypass_yoast_editor_registry_read'] );
+
+    // Confirm the canonical values, including Yoast's whitespace sanitization.
+    $stored = cd_get_yoast_editor_registry( $post_id );
+    foreach ( $prepared as $key => $value ) {
+        if ( ! array_key_exists( $key, $stored ) || $stored[ $key ] !== $value ) return false;
+    }
 
     update_option( 'cd_yoast_editor_last_save_' . $post_id, wp_json_encode( array(
         'time'   => current_time( 'mysql' ),
@@ -872,15 +876,38 @@ function cd_store_yoast_editor_values( $post_id, $values, $source = 'unknown' ) 
         'keys'   => array_keys( $prepared ),
     ) ), false );
     clean_post_cache( $post_id );
+    cd_refresh_yoast_post_indexable( $post_id );
 
     return true;
+}
+
+/* Yoast renders from its indexable, not directly from the snippet fields. */
+function cd_refresh_yoast_post_indexable( $post_id ) {
+    global $wpdb;
+    // Imported Yoast tables can lack a primary key / AUTO_INCREMENT. Rebuilding
+    // those records can update multiple rows with id=0 and stall the save.
+    $id_column = function_exists( 'YoastSEO' )
+        ? $wpdb->get_row( "SHOW COLUMNS FROM `{$wpdb->prefix}yoast_indexable` LIKE 'id'" ) : null;
+    $can_rebuild = $id_column && 'PRI' === $id_column->Key && false !== strpos( $id_column->Extra, 'auto_increment' );
+    if ( $can_rebuild && function_exists( 'YoastSEO' ) && isset( YoastSEO()->classes ) ) {
+        $repository = YoastSEO()->classes->get( '\\Yoast\\WP\\SEO\\Repositories\\Indexable_Repository' );
+        $builder = YoastSEO()->classes->get( '\\Yoast\\WP\\SEO\\Builders\\Indexable_Builder' );
+        $indexable = $repository->find_by_id_and_type( $post_id, 'post', false );
+        if ( ! $indexable || (int) $indexable->id > 0 ) {
+            $builder->build_for_id_and_type( $post_id, 'post', $indexable ?: false );
+        }
+    }
+    do_action( 'litespeed_purge_post', $post_id );
 }
 
 function cd_get_yoast_values_from_rest_request( $request ) {
     if ( ! $request instanceof WP_REST_Request ) return array();
 
     $meta = $request->get_param( 'meta' );
-    if ( ! is_array( $meta ) ) return array();
+    $meta = is_array( $meta ) ? $meta : array();
+    // Captured synchronously from Yoast's form before the editor can reset.
+    $snippet = $request->get_param( 'cd_yoast_editor_values' );
+    if ( is_array( $snippet ) ) $meta = array_merge( $meta, $snippet );
 
     $values = array();
     foreach ( cd_get_yoast_editor_meta_keys() as $meta_key ) {
@@ -892,44 +919,50 @@ function cd_get_yoast_values_from_rest_request( $request ) {
     return $values;
 }
 
-/* Capture values before another save callback can clear them. */
-function cd_capture_yoast_values_before_rest_save( $response, $handler, $request ) {
-    if ( ! $request instanceof WP_REST_Request || ! is_user_logged_in() ) return $response;
-    if ( ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true ) ) return $response;
-    if ( ! preg_match( '#^/wp/v2/posts/(\d+)$#', $request->get_route(), $matches ) ) return $response;
-
-    $values = cd_get_yoast_values_from_rest_request( $request );
-    if ( $values ) {
-        cd_store_yoast_editor_values( (int) $matches[1], $values, 'rest_request_before_callbacks' );
-    }
-
-    return $response;
-}
-add_filter( 'rest_request_before_callbacks', 'cd_capture_yoast_values_before_rest_save', 2, 3 );
-
-/* Re-apply the captured values after the post and plugin callbacks finish. */
+/* Save only after the post controller has accepted and completed the write. */
 function cd_restore_yoast_values_after_rest_save( $post, $request, $creating ) {
     if ( ! $post instanceof WP_Post || 'post' !== $post->post_type ) return;
 
     $values = cd_get_yoast_values_from_rest_request( $request );
     if ( $values ) {
-        cd_store_yoast_editor_values( $post->ID, $values, 'rest_after_insert_post' );
+        $GLOBALS['cd_yoast_editor_save_confirmed'][ $post->ID ] = cd_store_yoast_editor_values( $post->ID, $values, 'rest_after_insert_post' );
     }
 }
-add_action( 'rest_after_insert_post', 'cd_restore_yoast_values_after_rest_save', 110, 3 );
+add_action( 'rest_after_insert_post', 'cd_restore_yoast_values_after_rest_save', PHP_INT_MAX, 3 );
+
+/* Confirm persisted SEO in the same response that Gutenberg uses for Save. */
+function cd_include_yoast_editor_values_in_rest_response( $response, $post, $request ) {
+    if ( ! $response instanceof WP_REST_Response || 'edit' !== $request->get_param( 'context' )
+        || ! current_user_can( 'edit_post', $post->ID ) ) return $response;
+
+    $registry = cd_get_yoast_editor_registry( $post->ID );
+    $data = $response->get_data();
+    $data['cd_yoast_editor_values'] = $registry;
+    $data['cd_yoast_editor_saved'] = ! empty( $GLOBALS['cd_yoast_editor_save_confirmed'][ $post->ID ] );
+    if ( ! isset( $data['meta'] ) || ! is_array( $data['meta'] ) ) $data['meta'] = array();
+    foreach ( cd_get_yoast_editor_meta_keys() as $key ) {
+        if ( array_key_exists( $key, $registry ) ) $data['meta'][ $key ] = $registry[ $key ];
+    }
+    $response->set_data( $data );
+    return $response;
+}
+add_filter( 'rest_prepare_post', 'cd_include_yoast_editor_values_in_rest_response', PHP_INT_MAX, 3 );
 
 /* Support the classic editor names as well as the underscored database keys. */
 function cd_restore_classic_yoast_values_after_save( $post_id, $post, $update ) {
     if ( ! $post instanceof WP_Post || 'post' !== $post->post_type ) return;
     if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) return;
+    if ( ! isset( $_POST['yoast_free_metabox_nonce'], $_POST['ID'] )
+        || (int) $_POST['ID'] !== (int) $post_id
+        || ! wp_verify_nonce( wp_unslash( $_POST['yoast_free_metabox_nonce'] ), 'yoast_free_metabox' ) ) return;
 
     $values = array();
     foreach ( cd_get_yoast_editor_meta_keys() as $meta_key ) {
         $form_key = ltrim( $meta_key, '_' );
         if ( isset( $_POST[ $meta_key ] ) ) {
-            $values[ $meta_key ] = $_POST[ $meta_key ];
+            $values[ $meta_key ] = wp_unslash( $_POST[ $meta_key ] );
         } elseif ( isset( $_POST[ $form_key ] ) ) {
-            $values[ $meta_key ] = $_POST[ $form_key ];
+            $values[ $meta_key ] = wp_unslash( $_POST[ $form_key ] );
         }
     }
 
@@ -937,7 +970,21 @@ function cd_restore_classic_yoast_values_after_save( $post_id, $post, $update ) 
         cd_store_yoast_editor_values( $post_id, $values, 'classic_save_post' );
     }
 }
-add_action( 'save_post_post', 'cd_restore_classic_yoast_values_after_save', 110, 3 );
+// Yoast saves on wp_insert_post, which runs AFTER save_post_post.
+add_action( 'wp_insert_post', 'cd_restore_classic_yoast_values_after_save', PHP_INT_MAX, 3 );
+
+/* Native Yoast saves (including Duplicate Post) must update the backup too. */
+function cd_sync_yoast_editor_registry( $meta_id, $post_id, $meta_key, $meta_value ) {
+    if ( ! empty( $GLOBALS['cd_bypass_yoast_editor_registry_read'] ) ) return;
+    if ( 'post' !== get_post_type( $post_id ) || ! in_array( $meta_key, cd_get_yoast_editor_meta_keys(), true ) ) return;
+    if ( ! is_scalar( $meta_value ) ) return;
+
+    $registry = cd_get_yoast_editor_registry( $post_id );
+    $registry[ $meta_key ] = (string) $meta_value;
+    update_option( cd_get_yoast_editor_registry_option( $post_id ), $registry, false );
+}
+add_action( 'added_post_meta', 'cd_sync_yoast_editor_registry', 100, 4 );
+add_action( 'updated_post_meta', 'cd_sync_yoast_editor_registry', 100, 4 );
 
 /* A stored non-empty editor value may only be cleared by an explicit empty save. */
 function cd_protect_yoast_editor_meta( $delete, $post_id, $meta_key, $meta_value, $delete_all ) {
@@ -954,14 +1001,63 @@ add_filter( 'delete_post_metadata', 'cd_protect_yoast_editor_meta', 100, 5 );
 /* If host-side cleanup bypasses WordPress hooks, serve the saved registry value. */
 function cd_restore_yoast_editor_meta_on_read( $value, $post_id, $meta_key, $single, $meta_type = 'post' ) {
     if ( ! empty( $GLOBALS['cd_bypass_yoast_editor_registry_read'] ) ) return $value;
-    if ( ! in_array( $meta_key, cd_get_yoast_editor_meta_keys(), true ) ) return $value;
+    if ( '' !== $meta_key && ! in_array( $meta_key, cd_get_yoast_editor_meta_keys(), true ) ) return $value;
 
     $registry = cd_get_yoast_editor_registry( $post_id );
-    if ( ! array_key_exists( $meta_key, $registry ) || '' === $registry[ $meta_key ] ) return $value;
+    if ( ! $registry ) return $value;
+
+    // WPSEO_Meta::get_value() uses get_post_custom(): an ALL-meta read.
+    // Serving only individual keys leaves Yoast's editor blank and index stale.
+    if ( '' === $meta_key ) {
+        if ( null === $value ) {
+            $GLOBALS['cd_bypass_yoast_editor_registry_read'] = true;
+            $value = get_post_meta( $post_id );
+            unset( $GLOBALS['cd_bypass_yoast_editor_registry_read'] );
+        }
+        $value = is_array( $value ) ? $value : array();
+        foreach ( cd_get_yoast_editor_meta_keys() as $key ) {
+            if ( array_key_exists( $key, $registry ) ) $value[ $key ] = array( $registry[ $key ] );
+        }
+        return $value;
+    }
+    if ( ! array_key_exists( $meta_key, $registry ) ) return $value;
 
     return $single ? $registry[ $meta_key ] : array( $registry[ $meta_key ] );
 }
 add_filter( 'get_post_metadata', 'cd_restore_yoast_editor_meta_on_read', 100, 5 );
+
+/* Render saved snippet values even while an imported Yoast index is stale. */
+function cd_get_saved_yoast_snippet( $field, $fallback ) {
+    if ( ! is_singular( 'post' ) ) return $fallback;
+    $post_id = get_queried_object_id();
+    $registry = cd_get_yoast_editor_registry( $post_id );
+    $key = '_yoast_wpseo_' . $field;
+    if ( ! array_key_exists( $key, $registry ) ) return $fallback;
+
+    $value = $registry[ $key ];
+    if ( '' === $value && class_exists( 'WPSEO_Options' ) ) {
+        $value = WPSEO_Options::get( 'title' === $field ? 'title-post' : 'metadesc-post', '' );
+    }
+    return function_exists( 'wpseo_replace_vars' ) ? wpseo_replace_vars( $value, get_post( $post_id ) ) : $value;
+}
+function cd_use_saved_yoast_title( $title ) { return cd_get_saved_yoast_snippet( 'title', $title ); }
+function cd_use_saved_yoast_description( $description ) { return cd_get_saved_yoast_snippet( 'metadesc', $description ); }
+function cd_use_saved_yoast_social_title( $title, $network ) {
+    if ( is_singular( 'post' ) && class_exists( 'WPSEO_Meta' )
+        && '' !== WPSEO_Meta::get_value( $network . '-title', get_queried_object_id() ) ) return $title;
+    return cd_use_saved_yoast_title( $title );
+}
+function cd_use_saved_yoast_social_description( $description, $network ) {
+    if ( is_singular( 'post' ) && class_exists( 'WPSEO_Meta' )
+        && '' !== WPSEO_Meta::get_value( $network . '-description', get_queried_object_id() ) ) return $description;
+    return cd_use_saved_yoast_description( $description );
+}
+add_filter( 'wpseo_title', 'cd_use_saved_yoast_title', PHP_INT_MAX );
+add_filter( 'wpseo_metadesc', 'cd_use_saved_yoast_description', PHP_INT_MAX );
+add_filter( 'wpseo_opengraph_title', function( $title ) { return cd_use_saved_yoast_social_title( $title, 'opengraph' ); }, PHP_INT_MAX );
+add_filter( 'wpseo_opengraph_desc', function( $description ) { return cd_use_saved_yoast_social_description( $description, 'opengraph' ); }, PHP_INT_MAX );
+add_filter( 'wpseo_twitter_title', function( $title ) { return cd_use_saved_yoast_social_title( $title, 'twitter' ); }, PHP_INT_MAX );
+add_filter( 'wpseo_twitter_description', function( $description ) { return cd_use_saved_yoast_social_description( $description, 'twitter' ); }, PHP_INT_MAX );
 
 function cd_ajax_save_yoast_editor_values() {
     check_ajax_referer( 'cd_yoast_editor_guard', 'nonce' );
@@ -976,6 +1072,9 @@ function cd_ajax_save_yoast_editor_values() {
         : array();
     $source = isset( $_POST['source'] ) ? sanitize_key( wp_unslash( $_POST['source'] ) ) : 'editor_ajax_guard';
     $saved = cd_store_yoast_editor_values( $post_id, is_array( $decoded ) ? $decoded : array(), $source );
+    if ( ! $saved ) {
+        wp_send_json_error( array( 'message' => 'No valid SEO fields were saved.' ), 400 );
+    }
 
     wp_send_json_success( array(
         'saved'    => cd_debug_yes_no( $saved ),

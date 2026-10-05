@@ -121,127 +121,103 @@
 })(window.wp, window.cdFeaturedImageGuard);
 
 (function (wp, config) {
-  if (!wp || !wp.data || !window.fetch || !config || !config.seoNonce) {
-    return;
-  }
+  if (!wp || !wp.data || !wp.apiFetch || !config || !config.seoNonce) return;
 
   var keys = [
     "_yoast_wpseo_focuskw",
     "_yoast_wpseo_title",
     "_yoast_wpseo_metadesc",
   ];
-  var wasSaving = false;
-  var lastSent = null;
-  var timer = null;
-  var retryTimer = null;
 
-  function getEditor() {
-    return wp.data.select("core/editor");
-  }
-
-  function getPostId() {
-    var editor = getEditor();
-    return editor && editor.getCurrentPostId
-      ? parseInt(editor.getCurrentPostId(), 10) || 0
-      : 0;
-  }
-
-  function getValues() {
-    var editor = getEditor();
-    if (!editor || !editor.getEditedPostAttribute) return null;
-
-    var meta = editor.getEditedPostAttribute("meta");
-    if (!meta || typeof meta !== "object") return null;
-
-    var hasYoastValues = keys.some(function (key) {
-      return Object.prototype.hasOwnProperty.call(meta, key);
-    });
-    if (!hasYoastValues) return null;
-
+  function getValues(editor) {
+    var meta = editor.getEditedPostAttribute("meta") || {};
     var values = {};
     keys.forEach(function (key) {
-      if (Object.prototype.hasOwnProperty.call(meta, key)) {
+      // Yoast updates these form fields from its own store. Gutenberg's meta
+      // can still contain the original post's values after duplication.
+      var field = document.getElementById(key.substring(1));
+      if (field) {
+        values[key] = String(field.value || "");
+      } else if (Object.prototype.hasOwnProperty.call(meta, key)) {
         values[key] = meta[key] == null ? "" : String(meta[key]);
       }
     });
-    return values;
+    return Object.keys(values).length ? values : null;
   }
 
-  function serialize(values) {
-    return values ? JSON.stringify(values) : null;
-  }
-
-  function persistValues(postId, values, source, attempt) {
+  function persistValues(postId, values, attempt) {
     var body = new window.URLSearchParams();
     body.set("action", "cd_save_yoast_editor_values");
     body.set("nonce", config.seoNonce);
     body.set("post_id", String(postId));
     body.set("values", JSON.stringify(values));
-    body.set("source", source);
+    body.set("source", "confirmed_editor_save");
 
-    window
-      .fetch(config.ajaxurl, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        },
-        body: body.toString(),
-      })
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("SEO fields save returned HTTP " + response.status);
-        }
-        return response.json();
-      })
-      .then(function (payload) {
-        if (!payload || !payload.success) {
-          throw new Error("SEO fields save was not confirmed");
-        }
-      })
-      .catch(function () {
-        if (attempt >= 2) return;
-        window.clearTimeout(retryTimer);
-        retryTimer = window.setTimeout(function () {
-          persistValues(postId, values, source + "_retry", attempt + 1);
-        }, 700 * (attempt + 1));
+    return window.fetch(config.ajaxurl, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+      body: body.toString(),
+    }).then(function (response) {
+      if (!response.ok) throw new Error("SEO fields save returned HTTP " + response.status);
+      return response.json();
+    }).then(function (payload) {
+      var registry = payload && payload.data && payload.data.registry;
+      if (!payload || !payload.success || payload.data.saved !== "yes" || !hasValues(registry, values)) {
+        throw new Error("SEO fields save was not confirmed");
+      }
+    }).catch(function (error) {
+      if (attempt < 2) return persistValues(postId, values, attempt + 1);
+      throw { code: "cd_seo_save_failed", message: "SEO fields could not be confirmed. Please save again. " + error.message };
+    });
+  }
+
+  function valuesMatch(registry, values) {
+    return registry && Object.keys(values).every(function (key) {
+      return Object.prototype.hasOwnProperty.call(registry, key) &&
+        String(registry[key]) === values[key].replace(/\r\n?/g, "\n").trim();
+    });
+  }
+
+  function hasValues(registry, values) {
+    return registry && Object.keys(values).every(function (key) {
+      return Object.prototype.hasOwnProperty.call(registry, key);
+    });
+  }
+
+  wp.apiFetch.use(function (options, next) {
+    var method = String(options.method || "GET").toUpperCase();
+    var route = String(options.path || options.url || "");
+    if (route.indexOf("rest_route=") !== -1) {
+      route = decodeURIComponent(route.split("rest_route=")[1].split("&")[0]);
+    }
+    var match = route.match(/\/wp\/v2\/posts\/(\d+)(?:\?.*)?$/);
+    var editor = wp.data.select("core/editor");
+    if (!match || !/^(POST|PUT|PATCH)$/.test(method) || !editor ||
+        Number(match[1]) !== Number(editor.getCurrentPostId()) || !options.data) {
+      return next(options);
+    }
+
+    // Capture immediately, before any save response can replace editor state.
+    var values = getValues(editor);
+    if (!values) return next(options);
+    var request = Object.assign({}, options, {
+      data: Object.assign({}, options.data, {
+        meta: Object.assign({}, options.data.meta || {}, values),
+        cd_yoast_editor_values: values,
+      }),
+    });
+    return Promise.resolve(next(request)).then(function (response) {
+      // The post response confirms the saved registry, avoiding a second write
+      // racing Yoast's metabox request. Older servers use the AJAX fallback.
+      if (response && ((response.cd_yoast_editor_saved === true && hasValues(response.cd_yoast_editor_values, values)) ||
+          valuesMatch(response.cd_yoast_editor_values, values))) return response;
+      return persistValues(Number(match[1]), values, 0).then(function () {
+        return response;
       });
-  }
-
-  function sendValues(source) {
-    var postId = getPostId();
-    var values = getValues();
-    var serialized = serialize(values);
-    if (!postId || !values || serialized === null) return;
-    if (serialized === lastSent && source !== "after_save") return;
-
-    lastSent = serialized;
-    window.clearTimeout(retryTimer);
-    persistValues(postId, values, source, 0);
-  }
-
-  function scheduleSend(source) {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(function () {
-      sendValues(source);
-    }, 350);
-  }
-
-  wp.data.subscribe(function () {
-    var editor = getEditor();
-    var isSaving = !!(
-      editor &&
-      editor.isSavingPost &&
-      editor.isSavingPost()
-    );
-    var justFinishedSaving = wasSaving && !isSaving;
-
-    if (!wasSaving && isSaving) scheduleSend("before_save");
-    if (justFinishedSaving) scheduleSend("after_save");
-    wasSaving = isSaving;
+    });
   });
 })(window.wp, window.cdFeaturedImageGuard);
-
 (function (wp, config) {
   if (!wp || !wp.apiFetch || !wp.apiFetch.use || !config || !config.restFallback) {
     return;
