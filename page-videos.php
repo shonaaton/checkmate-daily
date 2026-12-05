@@ -7,7 +7,7 @@ get_header();
 
 <main id="cd-video-hub" class="video-hub-main">
 
-    <section class="cd-format-hero" style="background-color: var(--cd-black) !important; padding: 60px 0; text-align: center; border-bottom: 3px solid var(--cd-blue);">
+    <section class="cd-format-hero" style="background-color: var(--cd-ink) !important; padding: 60px 0; text-align: center; border-bottom: 3px solid var(--cd-blue);">
         <div class="container">
             <div class="fmt-tag" style="background-color: var(--cd-blue) !important; color: #fff !important;">Checkmate Daily TV</div>
             <h1 style="color: #ffffff !important; font-size: 36px; margin-top: 15px;">Chess Video Coverage</h1>
@@ -53,7 +53,7 @@ get_header();
                         <?php 
                             $playlists = get_the_terms(get_the_ID(), 'video_playlist');
                             if($playlists && !is_wp_error($playlists)) {
-                                echo '<span class="cd-cat-badge" style="background: var(--cd-black);">' . esc_html($playlists[0]->name) . '</span>';
+                                echo '<span class="cd-cat-badge" style="background: var(--cd-ink);">' . esc_html($playlists[0]->name) . '</span>';
                             }
                         ?>
                         <div class="cd-news-card-title" style="margin-top: 10px;">

@@ -45,6 +45,7 @@ get_header();
             <input type="hidden" name="action" value="cd_contact_form">
             <?php wp_nonce_field( 'cd_contact_form', 'cd_contact_nonce' ); ?>
 
+            <div class="cd-contact-row">
             <div class="cd-contact-field">
               <label for="cd-contact-name">Name <span aria-hidden="true">*</span></label>
               <input id="cd-contact-name" name="contact_name" type="text" autocomplete="name" required>
@@ -54,6 +55,7 @@ get_header();
               <label for="cd-contact-email">Email <span aria-hidden="true">*</span></label>
               <input id="cd-contact-email" name="contact_email" type="email" autocomplete="email" required>
             </div>
+            </div>
 
             <div class="cd-contact-field">
               <label for="cd-contact-subject">Subject</label>
@@ -62,7 +64,7 @@ get_header();
 
             <div class="cd-contact-field">
               <label for="cd-contact-message">Message <span aria-hidden="true">*</span></label>
-              <textarea id="cd-contact-message" name="contact_message" rows="7" required></textarea>
+              <textarea id="cd-contact-message" name="contact_message" rows="5" required></textarea>
             </div>
 
             <div class="cd-contact-hp" aria-hidden="true">
@@ -93,10 +95,11 @@ get_header();
           </div>
 
           <div class="cd-contact-socials" aria-label="Social links">
-            <a href="https://facebook.com/checkmatedaily" target="_blank" rel="noopener noreferrer">Facebook</a>
+            <a href="https://www.facebook.com/checkmatedaily" target="_blank" rel="noopener noreferrer">Facebook</a>
             <a href="https://www.youtube.com/@CheckmateDailyChess" target="_blank" rel="noopener noreferrer">YouTube</a>
             <a href="https://www.instagram.com/checkmate.daily/" target="_blank" rel="noopener noreferrer">Instagram</a>
-            <a href="https://twitter.com/checkmatedaily" target="_blank" rel="noopener noreferrer">X</a>
+            <a href="https://x.com/CheckmateDaily" target="_blank" rel="noopener noreferrer">X</a>
+            <a href="https://whatsapp.com/channel/0029Vb7yRnbK0IBcnIWzwL3j" target="_blank" rel="noopener noreferrer">WhatsApp</a>
           </div>
         </aside>
       </div>

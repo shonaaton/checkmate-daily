@@ -4,7 +4,7 @@
  * Updates: SEO Taxonomy Slug changed to 'chess-in'
  */
 if (!defined('ABSPATH')) exit;
-define('CD_VERSION', '2.1.29');
+define('CD_VERSION', '2.1.30');
 define('CD_DIR', get_template_directory());
 define('CD_URI', get_template_directory_uri());
 
@@ -2036,6 +2036,15 @@ function cd_get_seo_meta() {
         'title'       => 'Contact Us' . $sep . $site,
         'description' => 'Contact Checkmate Daily for chess news tips, tournament updates, corrections, partnerships, and advertising enquiries.',
     );
+    $legal_page = cd_get_legal_page_request();
+    if ( 'privacy-policy' === $legal_page ) return array(
+        'title'       => 'Privacy Policy' . $sep . $site,
+        'description' => 'Read the Checkmate Daily Privacy Policy, including how we collect, use, protect, and share information.',
+    );
+    if ( 'terms-and-conditions' === $legal_page ) return array(
+        'title'       => 'Terms & Conditions' . $sep . $site,
+        'description' => 'Read the terms and conditions governing access to and use of the Checkmate Daily website and its content.',
+    );
     if (is_page()) return array(
         'title'       => get_the_title() . $sep . $site,
         'description' => wp_trim_words(get_the_excerpt() ?: strip_tags(get_the_content()), 25),
@@ -2196,6 +2205,11 @@ function cd_get_canonical_url() {
 
         return home_url( '/contact/' );
     }
+    $legal_page = cd_get_legal_page_request();
+    if ( $legal_page ) {
+        if ( is_page() ) return get_permalink();
+        return home_url( '/' . $legal_page . '/' );
+    }
     if ( is_singular() ) {
         return get_permalink();
     }
@@ -2286,7 +2300,7 @@ function cd_inject_seo() {
 
     /* ── 6. Twitter / X Card ── */
     echo '<meta name="twitter:card"        content="summary_large_image">'                             . "\n";
-    echo '<meta name="twitter:site"        content="@checkmatedaily">'                                 . "\n";
+    echo '<meta name="twitter:site"        content="@CheckmateDaily">'                                 . "\n";
     echo '<meta name="twitter:title"       content="' . esc_attr( $seo['title'] ) . '">'              . "\n";
     echo '<meta name="twitter:description" content="' . esc_attr( $seo['description'] ) . '">'        . "\n";
     if ( $og_image ) {
@@ -2490,9 +2504,52 @@ function cd_load_contact_template( $template ) {
 }
 add_filter( 'template_include', 'cd_load_contact_template' );
 
+/* --- Legal page routes ----------------------------------------------------
+ * Serve the theme's legal pages even before matching pages are created in
+ * WordPress. If an editor later creates either page, the same purpose-built
+ * template is used and its permalink remains unchanged.
+ */
+function cd_get_legal_page_request() {
+    if ( is_page( 'privacy-policy' ) ) return 'privacy-policy';
+    if ( is_page( array( 'terms-and-conditions', 'terms-conditions', 'terms' ) ) ) return 'terms-and-conditions';
+    if ( is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) ) return '';
+
+    $request_uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+    $request_path = trim( (string) wp_parse_url( $request_uri, PHP_URL_PATH ), '/' );
+    $home_path    = trim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+
+    if ( $home_path && 0 === strpos( $request_path, $home_path . '/' ) ) {
+        $request_path = trim( substr( $request_path, strlen( $home_path ) + 1 ), '/' );
+    } elseif ( $home_path === $request_path ) {
+        $request_path = '';
+    }
+
+    $request_path = untrailingslashit( $request_path );
+    if ( 'privacy-policy' === $request_path ) return 'privacy-policy';
+    if ( in_array( $request_path, array( 'terms-and-conditions', 'terms-conditions', 'terms' ), true ) ) return 'terms-and-conditions';
+
+    return '';
+}
+
+function cd_load_legal_page_template( $template ) {
+    $legal_page = cd_get_legal_page_request();
+    if ( ! $legal_page ) return $template;
+
+    $legal_template = locate_template( 'page-' . $legal_page . '.php' );
+    if ( ! $legal_template ) return $template;
+
+    if ( is_404() ) {
+        status_header( 200 );
+        nocache_headers();
+    }
+
+    return $legal_template;
+}
+add_filter( 'template_include', 'cd_load_legal_page_template' );
+
 function cd_get_public_contact_email() {
-    $email = sanitize_email( apply_filters( 'cd_public_contact_email', 'contact@checkmatedaily.com' ) );
-    return is_email( $email ) ? $email : 'contact@checkmatedaily.com';
+    $email = sanitize_email( apply_filters( 'cd_public_contact_email', 'checkmatedailychess@gmail.com' ) );
+    return is_email( $email ) ? $email : 'checkmatedailychess@gmail.com';
 }
 
 function cd_get_contact_recipient_email() {
@@ -3234,3 +3291,26 @@ function cd_puzzle_inline_js() {
     <?php
 }
 add_action( 'wp_footer', 'cd_puzzle_inline_js' );
+
+/**
+ * Team members shown in the "Our Team" section of the About page (page-about.php).
+ * To add someone: copy one array block, change the details, and put their photo
+ * (square, about 600x600) in assets/images/team/. Bios may include <a> links.
+ */
+function cd_get_team_members() {
+    $members = array(
+        array(
+            'name'  => 'Shahid Ahmed',
+            'role'  => 'Founder',
+            'photo' => CD_URI . '/assets/images/team/shahid-ahmed.jpg',
+            'bio'   => 'Shahid spent nine years at ChessBase India, first as Senior Coordinator and then as Senior Editor, covering Indian and international chess. In 2026 he started his own venture, Checkmate Daily, built on one idea: bringing chess news to players and fans all over the world. He is the heart and soul of the team, writing the articles and producing the videos and interviews himself.',
+        ),
+        array(
+            'name'  => 'Sayantan Chandra',
+            'role'  => 'Tech and Design',
+            'photo' => CD_URI . '/assets/images/team/sayantan-chandra.jpg',
+            'bio'   => 'Sayantan is a chess enthusiast and entrepreneur who runs <a href="https://envisionchessacademy.com/" target="_blank" rel="noopener">Envision Chess Academy</a>. He began his career in business journalism before leaving to start his own venture. With his chess brand established, he has joined the Checkmate Daily team to pursue chess journalism, driven by one goal: helping the game of chess reach more people.',
+        ),
+    );
+    return apply_filters( 'cd_team_members', $members );
+}

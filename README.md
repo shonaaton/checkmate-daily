@@ -1,5 +1,7 @@
 # Checkmate Daily — WordPress Theme v2.0
 
+For current project architecture, developer onboarding, feature-specific edit instructions and release procedures, see [Developer Handover](DEVELOPER_HANDOVER.md) and [Change Checklist](CHANGE_CHECKLIST.md). The setup and route examples below are historical v2.0 notes; verify them against the current theme and WordPress configuration.
+
 ## What's Fixed in v2.0
 1. Logo: properly scaled, responsive
 2. News page: dynamic category aggregation (auto-adds new categories)

@@ -107,7 +107,7 @@ get_header();
 
 /* ── Hero ── */
 .bcast-hero {
-  background: var(--cd-black);
+  background: var(--cd-ink);
   border-bottom: 3px solid var(--cd-blue);
   padding: 40px 0 36px;
 }
@@ -140,7 +140,7 @@ get_header();
   display: flex;
   border-bottom: 2px solid var(--cd-gray-mid);
   margin: 28px 0 24px;
-  background: #fff;
+  background: var(--cd-white);
   border-radius: 4px 4px 0 0;
   overflow: hidden;
 }
@@ -181,7 +181,7 @@ get_header();
 
 /* ── Cards ── */
 .bcard {
-  background: #fff; border-radius: 5px; overflow: hidden;
+  background: var(--cd-white); border-radius: 5px; overflow: hidden;
   border: 1px solid var(--cd-gray-mid);
   transition: transform .2s ease, box-shadow .2s ease;
 }
@@ -231,7 +231,7 @@ get_header();
 .bempty {
   text-align: center; padding: 48px 20px;
   font-size: 14px; color: var(--cd-gray-text);
-  background: #fff; border-radius: 5px;
+  background: var(--cd-white); border-radius: 5px;
 }
 </style>
 

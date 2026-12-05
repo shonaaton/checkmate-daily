@@ -56,6 +56,10 @@
 
     <div class="cd-footer-bottom">
       <span>&copy; <?php echo date('Y'); ?> Checkmate Daily. All rights reserved.</span>
+      <nav class="cd-footer-legal" aria-label="Legal">
+        <a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>">Privacy Policy</a>
+        <a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>">Terms &amp; Conditions</a>
+      </nav>
     </div>
 
   </div>

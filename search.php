@@ -24,7 +24,7 @@
 </div>
 <div class="cd-pagination"><?php the_posts_pagination(array('prev_text'=>'← Prev','next_text'=>'Next →'));?></div>
 <?php else:?>
-<div style="background:#fff;border-radius:4px;padding:40px;text-align:center;">
+<div style="background:var(--cd-white);border-radius:4px;padding:40px;text-align:center;">
   <p style="font-size:16px;color:#666;">No results found for "<?php echo esc_html(get_search_query());?>".</p>
   <?php get_search_form();?>
 </div>
